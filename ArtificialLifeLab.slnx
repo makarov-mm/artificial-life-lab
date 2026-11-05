@@ -2,5 +2,5 @@
   <Configurations>
     <Platform Name="x64" />
   </Configurations>
-  <Project Path="ArtificialLifeLab.vcxproj" />
+  <Project Path="ArtificialLifeLab.vcxproj" Id="fd97e9db-a209-45fd-b516-c8f67707c782" />
 </Solution>

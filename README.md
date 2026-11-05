@@ -2,7 +2,7 @@
 
 ![preview](preview.png)
 
-**Interface update:** This project uses the shared modern WinAPI interface: flat themed controls, scrollable settings and keyboard navigation. See [Modern UI](../../MODERN_UI.md). Simulation shortcuts apply when the 3D canvas has focus; focused controls use their native keys.
+The settings column uses native Windows controls with flat themed painting, scrolling and keyboard navigation (`ModernUI.hpp`). Simulation shortcuts apply when the 3D canvas has focus; focused controls use their native keys.
 
 A native Windows laboratory in which agents move, sense chemical signals, deposit trails and consume food **inside a three-dimensional volume**. Compute shaders update both the agents and the voxel fields. The renderer provides a perspective volume view, agent overlays, cutaways and three orthogonal slices.
 
@@ -11,12 +11,9 @@ The project uses **C++23, WinAPI/WGL and OpenGL 4.3 Core**, with no third-party 
 ## Build and run
 
 1. Install **Visual Studio 2026**, the **Desktop development with C++** workload, **MSVC v145** and a Windows SDK.
-2. Open `ArtificialLifeLab3D.sln`, select **Release | x64**, and build/run `06_ArtificialLifeLab`.
-3. Alternatively, run `./BuildArtificialLife3D.ps1`. The executable is `bin/x64/Release/06_ArtificialLifeLab.exe`. Add `-Configuration Debug` for a Debug build.
+2. Open `ArtificialLifeLab.slnx`, select **Release | x64**, and build/run `ArtificialLifeLab`.
 
-The complete collection also builds the application through `PhysicsLab.sln`. The standalone solution has no reference to other labs or `PhysicsCore`. The old `Simulation.cpp` is retained in the collection only for historical CPU regression tests; it is not compiled into the new application and is excluded from the standalone archive.
-
-Both configurations use the static Microsoft C++ runtime. The tested compiler is MSVC 14.51.36231 with `/std:c++23preview`, the C++23 option supported by that toolset. A Windows interactive desktop and a graphics driver supporting **OpenGL 4.3 Core with compute shaders** are required. Context/shader failures produce an error; there is no silent CPU fallback. The minimum window size is 1080 × 1000 physical pixels, suitable for a 1080p or larger desktop.
+Both configurations use the static Microsoft C++ runtime and compile at warning level 4. The tested compiler is MSVC 14.51 with `/std:c++23preview`, the C++23 option supported by that toolset. A Windows interactive desktop and a graphics driver supporting **OpenGL 4.3 Core with compute shaders** are required. Context/shader failures produce an error; there is no silent CPU fallback. The minimum window size is 1080 × 760 physical pixels; the default is 1360 × 1000, suitable for a 1080p or larger desktop.
 
 ## Experiments and capacity
 
@@ -112,13 +109,14 @@ There is no energy or momentum conservation law for this prescribed-speed, dissi
 - Deposition: an SSBO with two unsigned integer counters per voxel, cleared every tick.
 - Environment: an SSBO holding source strength and solid masks.
 - Chemistry: two `RGBA32F` 3D textures storing trail A, trail B, food and a render copy of the solid mask. Compute image stores write the next volume; read sampling uses the other volume.
-- Diagnostics: GPU reductions produce a **64-byte** summary, normally read back about twice per second.
+- Parameters: two `std140` uniform blocks, `Params` (simulation and brush settings, 64 bytes) and `View` (camera and display settings, 224 bytes), mirrored by `life::Params` and `life::ViewParams` and uploaded once per tick or frame.
+- Diagnostics: a two-stage GPU reduction (per-workgroup partials, then one workgroup folding the partials) produces a **64-byte** summary, normally read back about twice per second.
 
 Initialization, movement, sensing, collision checks, brush edits, deposits, diffusion, food updates and diagnostic reductions all run on the GPU. The live CPU handles WinAPI, camera/brush-ray calculations and dispatch orchestration. It does not integrate agents, evolve chemicals or upload the volume every frame. Full readback occurs only for verification and CSV export. Reset also reads the small diagnostic summary.
 
 Explicit shader-storage, image-access, texture-fetch, vertex-attribute and readback barriers separate the relevant accesses. Workgroups contain 128 invocations; bounds checks and reduction neutral values support incomplete groups. The chemistry update reads a complete previous state, so agent execution order cannot change sensed chemicals within a tick. Integer deposit sums avoid order-dependent floating-point accumulation.
 
-The simulation attempts nominal 60 Hz ticks without accumulating an unlimited backlog. Slow hardware slows model time instead of increasing the numerical step. GPU time is the most recently completed simulation query, excluding rendering and diagnostics. It may lag and initially displays zero until a result is available. Rendering FPS is not simulation ticks per second.
+The main loop accumulates real time and runs one tick per elapsed 1/60 s, at most three ticks per rendered frame, so model time follows wall-clock time on any refresh rate without accumulating an unlimited backlog. Slow hardware slows model time instead of increasing the numerical step. GPU time is the most recently completed simulation query, excluding rendering and diagnostics. It may lag and initially displays zero until a result is available. Rendering FPS is not simulation ticks per second.
 
 ## Rendering
 
@@ -126,25 +124,20 @@ The chemical view ray-marches the volume with 144 samples per intersecting ray, 
 
 Green/cyan represents species A, magenta species B, gold food, and gray solid voxels. Slice modes display a single plane with a separate gray solid mask. Exposure and cut position affect visualization only. Agent points are an additive diagnostic overlay, including agents behind translucent walls; they are not depth-occluded by the volume. Colors and opacity are qualitative, not physical optical properties.
 
-## Verification
-
-Run `./TestArtificialLife3D.ps1` after a Release build. It creates a real graphics context, executes the production GPU code, requires a fresh `ALL PASSED` report, and returns nonzero on failure. Results, actual framebuffer captures and a sample CSV are written to `ValidationArtificialLife3D`.
-
-Coverage includes an independent double-precision 3D diffusion stencil, no-flux barriers, periodic transport on all axes, decay/mass balance, integer deposit contention and clearing, corner/seam collision checks, own-trail attraction and competing-trail repulsion, food consumption/replenishment, all three brushes, relocation, deterministic replay, four evolving 3D scenes, all six views, slice painting, UI controls and maximum population at 64³/96³. The double stencil and full-state uploads are confined to the test entry point.
-
-`--smoke` runs 180 default-scene simulation/rendering frames, checks diagnostics and the GL error state, then saves `Lab06_smoke.txt` and `Lab06.bmp` in the working directory. Tests and smoke runs briefly open their own non-activating window and require an interactive graphics session. See `ValidationArtificialLife3D/VALIDATION.md` for actual hardware and results.
-
 ## Scope and source files
 
 The model is inspired by trail-following artificial-life experiments. It is not biologically calibrated, does not solve fluid mechanics or optimize a guaranteed shortest network, and has no metabolism, genetic evolution or reproduction. Sources, motion rules and periodic topology are deliberately simplified. Same-driver replay is tested; bitwise identity across different GPU vendors or shader compilers is not promised.
 
 | File | Responsibility |
 |---|---|
-| `Life3D.cpp` | GPU resource orchestration, native UI, camera/brush interaction, export, diagnostics and verification. |
-| `LifeShaders.hpp` | Initialization, movement, painting, diffusion, reductions and rendering. |
-| `Math3D.hpp` | Small vector/matrix and perspective-camera implementation. |
-| `GpuApi.hpp` | WGL bootstrap, explicit GL entry points and shader diagnostics. |
-| `06_ArtificialLifeLab.vcxproj` | Visual Studio 2026 C++23 application project. |
+| `Main.cpp` | Entry point, fixed-timestep main loop. |
+| `App.hpp` / `App.cpp` | Native window, settings panel, camera/brush interaction, status line and CSV export dialog. |
+| `Simulation.hpp` | GPU resource orchestration: buffers, volumes, uniform blocks, dispatches, diagnostics, rendering, export. |
+| `LifeShaders.hpp` | GLSL chunks: initialization, movement, painting, diffusion, reductions and rendering. |
+| `Math3D.hpp` | Small vector/matrix types and the orbiting perspective camera. |
+| `GpuApi.hpp` | WGL bootstrap, the OpenGL 4.3 entry points and enumerants the lab uses, program building. |
+| `ModernUI.hpp` | Flat themed painting and scrolling for the native settings controls. |
+| `ArtificialLifeLab.vcxproj` / `Common.props` | Visual Studio 2026 C++23 application project and shared compiler settings. |
 
 OpenGL reading references, not dependencies or bundled source code:
 
